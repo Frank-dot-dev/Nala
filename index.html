@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7c5cbf">
+<title>Nala – Kot-Protokoll</title>
+<style>
+  :root {
+    --bg: #f6f3fb; --card: #ffffff; --text: #231f2e; --muted: #7a7589;
+    --accent: #7c5cbf; --accent-d: #634aa0; --line: #e6e1f0; --danger: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#16131c; --card:#211d2b; --text:#efeaf8; --muted:#9a94ab; --accent:#9b80e0; --accent-d:#b39cf0; --line:#332e41; --danger:#e57366; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; padding:0 16px 40px; }
+  main { max-width: 560px; margin: 0 auto; }
+  header { padding: 28px 0 16px; display:flex; align-items:center; gap:12px; }
+  header .emoji { font-size: 36px; }
+  h1 { font-size: 22px; margin:0; }
+  header p { margin:2px 0 0; color:var(--muted); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:16px; }
+  .row { display:flex; gap:10px; }
+  .row > div { flex:1; }
+  label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+  input, textarea { width:100%; font:inherit; font-size:16px; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  textarea { resize:vertical; min-height:70px; margin-top:0; }
+  .field { margin-top:12px; }
+  button { font:inherit; cursor:pointer; }
+  .primary { width:100%; margin-top:14px; background:var(--accent); color:#fff; border:0; border-radius:12px; padding:13px; font-weight:600; font-size:16px; }
+  .primary:active { background:var(--accent-d); }
+  .ghost { background:none; border:0; color:var(--muted); padding:6px 8px; font-size:13px; border-radius:8px; }
+  .ghost:hover { color:var(--text); }
+  .ghost.del:hover { color:var(--danger); }
+  .day { font-size:13px; font-weight:600; color:var(--muted); margin:20px 4px 8px; display:flex; justify-content:space-between; }
+  .entry { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:8px; }
+  .entry .top { display:flex; justify-content:space-between; align-items:center; }
+  .entry .time { font-weight:600; font-size:17px; }
+  .entry .note { margin-top:4px; color:var(--text); font-size:15px; white-space:pre-wrap; word-break:break-word; }
+  .entry .actions { display:flex; }
+  .empty, .status { text-align:center; color:var(--muted); padding:24px 8px; font-size:14px; }
+  .status.err { color:var(--danger); }
+  .banner { background:#fff4d6; color:#5c4500; border-radius:12px; padding:12px 14px; font-size:14px; margin-bottom:16px; display:none; }
+  .sync { font-size:12px; color:var(--muted); text-align:center; margin-top:8px; }
+  .cancel { margin-top:8px; width:100%; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="emoji">🐈</div>
+    <div>
+      <h1>Nala – Kot-Protokoll</h1>
+      <p>Gemeinsames Protokoll in Echtzeit</p>
+    </div>
+  </header>
+
+  <div class="banner" id="setupBanner">
+    Firebase ist noch nicht eingerichtet. Trage deine Firebase-Konfiguration oben im Skript (<code>firebaseConfig</code>) ein.
+  </div>
+
+  <form class="card" id="form">
+    <div class="row">
+      <div>
+        <label for="date">Datum</label>
+        <input type="date" id="date" required>
+      </div>
+      <div>
+        <label for="time">Uhrzeit</label>
+        <input type="time" id="time" required>
+      </div>
+    </div>
+    <div class="field">
+      <label for="note">Notiz (optional)</label>
+      <textarea id="note" placeholder="z. B. fest, weich, Blut, Menge …"></textarea>
+    </div>
+    <button type="submit" class="primary" id="submitBtn">Eintrag speichern</button>
+    <button type="button" class="ghost cancel" id="cancelEdit" hidden>Bearbeitung abbrechen</button>
+  </form>
+
+  <div id="list"><div class="status">Lade Einträge …</div></div>
+  <div class="sync" id="sync"></div>
+</main>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+  import {
+    initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+    collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, orderBy, Timestamp
+  } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+  // ====== HIER DEINE FIREBASE-KONFIGURATION EINTRAGEN ======
+  // Firebase Console → Projekteinstellungen → Allgemein → Deine Apps → Web-App → Konfiguration
+  const firebaseConfig = {
+    apiKey: "AIzaSyDOJlGLjPohHXDB-79fOh4OrVxtvrJmUxE",
+    authDomain: "nala-kot2.firebaseapp.com",
+    projectId: "nala-kot2",
+    storageBucket: "nala-kot2.firebasestorage.app",
+    messagingSenderId: "813206629357",
+    appId: "1:813206629357:web:cd37a4720c113ebfce55e4"
+  };
+  const COLLECTION = "nala_kot";
+  // =========================================================
+
+  const $ = (id) => document.getElementById(id);
+  const listEl = $("list"), form = $("form");
+  const dateEl = $("date"), timeEl = $("time"), noteEl = $("note");
+  let editingId = null;
+  let entries = [];
+
+  const pad = (n) => String(n).padStart(2, "0");
+  function setNow() {
+    const d = new Date();
+    dateEl.value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    timeEl.value = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  setNow();
+
+  if (!firebaseConfig.apiKey || firebaseConfig.apiKey === "DEIN_API_KEY") {
+    $("setupBanner").style.display = "block";
+    listEl.innerHTML = '<div class="status err">Keine Verbindung – Firebase-Konfiguration fehlt.</div>';
+    form.addEventListener("submit", (e) => { e.preventDefault(); alert("Bitte zuerst die Firebase-Konfiguration eintragen."); });
+  } else {
+    const app = initializeApp(firebaseConfig);
+    const db = initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+    });
+    const col = collection(db, COLLECTION);
+
+    onSnapshot(query(col, orderBy("timestamp", "desc")), { includeMetadataChanges: true }, (snap) => {
+      entries = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      render();
+      $("sync").textContent = snap.metadata.hasPendingWrites ? "Wird synchronisiert …" : (snap.metadata.fromCache ? "Offline-Stand" : "Synchronisiert ✓");
+    }, (err) => {
+      console.error(err);
+      listEl.innerHTML = '<div class="status err">Fehler beim Laden: ' + (err.code || err.message) + '<br>Prüfe die Firestore-Regeln.</div>';
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ts = new Date(`${dateEl.value}T${timeEl.value}`);
+      if (isNaN(ts)) return;
+      const data = { timestamp: Timestamp.fromDate(ts), note: noteEl.value.trim() };
+      try {
+        if (editingId) {
+          await updateDoc(doc(db, COLLECTION, editingId), data);
+          stopEdit();
+        } else {
+          await addDoc(col, { ...data, createdAt: Timestamp.now() });
+          noteEl.value = "";
+          setNow();
+        }
+      } catch (err) {
+        alert("Speichern fehlgeschlagen: " + (err.code || err.message));
+      }
+    });
+
+    $("cancelEdit").addEventListener("click", stopEdit);
+
+    listEl.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-act]");
+      if (!btn) return;
+      const id = btn.dataset.id;
+      if (btn.dataset.act === "del") {
+        if (confirm("Eintrag wirklich löschen?")) {
+          try { await deleteDoc(doc(db, COLLECTION, id)); } catch (err) { alert("Löschen fehlgeschlagen: " + err.code); }
+        }
+      } else if (btn.dataset.act === "edit") {
+        const en = entries.find(x => x.id === id);
+        if (!en) return;
+        const d = en.timestamp.toDate();
+        dateEl.value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+        timeEl.value = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        noteEl.value = en.note || "";
+        editingId = id;
+        $("submitBtn").textContent = "Änderung speichern";
+        $("cancelEdit").hidden = false;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+
+    function stopEdit() {
+      editingId = null;
+      $("submitBtn").textContent = "Eintrag speichern";
+      $("cancelEdit").hidden = true;
+      noteEl.value = "";
+      setNow();
+    }
+  }
+
+  function render() {
+    if (!entries.length) {
+      listEl.innerHTML = '<div class="empty">Noch keine Einträge. Der erste geht auf Nala 🐾</div>';
+      return;
+    }
+    const dayFmt = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+    const timeFmt = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+    const groups = new Map();
+    for (const en of entries) {
+      if (!en.timestamp) continue;
+      const d = en.timestamp.toDate();
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      if (!groups.has(key)) groups.set(key, { label: dayFmt.format(d), items: [] });
+      groups.get(key).items.push({ en, d });
+    }
+    listEl.textContent = "";
+    for (const g of groups.values()) {
+      const h = document.createElement("div");
+      h.className = "day";
+      const l = document.createElement("span"); l.textContent = g.label;
+      const c = document.createElement("span"); c.textContent = g.items.length + "×";
+      h.append(l, c);
+      listEl.appendChild(h);
+      for (const { en, d } of g.items) {
+        const el = document.createElement("div");
+        el.className = "entry";
+        const top = document.createElement("div"); top.className = "top";
+        const t = document.createElement("span"); t.className = "time"; t.textContent = timeFmt.format(d) + " Uhr";
+        const act = document.createElement("div"); act.className = "actions";
+        const eb = document.createElement("button"); eb.className = "ghost"; eb.textContent = "Bearbeiten"; eb.dataset.act = "edit"; eb.dataset.id = en.id;
+        const db_ = document.createElement("button"); db_.className = "ghost del"; db_.textContent = "Löschen"; db_.dataset.act = "del"; db_.dataset.id = en.id;
+        act.append(eb, db_);
+        top.append(t, act);
+        el.appendChild(top);
+        if (en.note) {
+          const n = document.createElement("div"); n.className = "note"; n.textContent = en.note;
+          el.appendChild(n);
+        }
+        listEl.appendChild(el);
+      }
+    }
+  }
+</script>
+</body>
+</html>
