@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Diego Protokoll</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Diego">
+<link rel="apple-touch-icon" href="apple-touch-icon-diego.png">
+<link rel="icon" href="icon-diego.png">
+<style>
+:root{--bg:#f6f3ee;--card:#fff;--ink:#2b2622;--mute:#8a8178;--acc:#c4713b;--line:#e8e1d8;--ok:#4f8a5b;--mid:#d9a21b;--bad:#c4473b}
+@media (prefers-color-scheme:dark){:root{--bg:#1d1a17;--card:#28241f;--ink:#f1ebe3;--mute:#a1978b;--line:#3a342d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:max(16px,env(safe-area-inset-top)) 16px 60px}
+.wrap{max-width:560px;margin:0 auto}
+h1{font-size:26px;margin:8px 0 4px}
+.sub{color:var(--mute);font-size:14px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
+label{display:block;font-size:13px;font-weight:600;color:var(--mute);margin:14px 0 6px}
+label:first-child{margin-top:0}
+input,textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+textarea{min-height:64px;resize:vertical}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:8px 12px;font:inherit;font-size:14px;cursor:pointer}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.chip.g.on{background:var(--ok);border-color:var(--ok)}.chip.m.on{background:var(--mid);border-color:var(--mid)}.chip.b.on{background:var(--bad);border-color:var(--bad)}
+button.save{width:100%;margin-top:18px;background:var(--acc);color:#fff;border:0;border-radius:12px;padding:14px;font:inherit;font-weight:700;font-size:16px}
+.entry{border-top:1px solid var(--line);padding:12px 0}
+.entry:first-child{border-top:0}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.when{font-weight:700}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.tag{font-size:12px;border-radius:999px;padding:3px 9px;background:var(--bg);border:1px solid var(--line)}
+.tag.med{background:#e9eefb;border-color:#c9d4f2;color:#2f4a96}
+@media (prefers-color-scheme:dark){.tag.med{background:#26304d;border-color:#3b4a78;color:#b9c8f5}}
+.note{font-size:14px;color:var(--mute);white-space:pre-wrap}
+.del{background:none;border:0;color:var(--mute);font-size:18px;padding:0 4px}
+.status{font-size:12px;color:var(--mute);text-align:center;margin-top:8px}
+.empty{color:var(--mute);text-align:center;padding:16px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🐾 Diego</h1>
+  <div class="sub">Kot, Befinden &amp; Medikamente <span id="sync"></span></div>
+
+  <div class="card">
+    <div class="row">
+      <div><label>Datum</label><input type="date" id="d"></div>
+      <div><label>Uhrzeit</label><input type="time" id="t"></div>
+    </div>
+
+    <label>Kot</label>
+    <div class="chips" id="kot"></div>
+
+    <label>Allgemeinempfinden</label>
+    <div class="chips" id="feel"></div>
+
+    <label>Medikamente gegeben</label>
+    <div class="chips" id="meds"></div>
+    <input id="medtext" placeholder="Medikament / Dosis (z. B. Metacam 0,3 ml)" style="margin-top:8px">
+
+    <label>Notiz</label>
+    <textarea id="note" placeholder="Appetit, Trinken, Erbrechen, Verhalten …"></textarea>
+
+    <button class="save" id="save">Eintrag speichern</button>
+  </div>
+
+  <div class="card" id="list"></div>
+  <div class="status" id="status"></div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+/* ===== Firebase-Konfiguration =====
+   Gleiche Konfiguration wie Nala (Projekt nala-kot2). */
+const firebaseConfig = {
+  apiKey: "AIzaSyDOJlGLjPohHXDB-79fOh4OrVxtvrJmUxE",
+  authDomain: "nala-kot2.firebaseapp.com",
+  projectId: "nala-kot2",
+  storageBucket: "nala-kot2.firebasestorage.app",
+  messagingSenderId: "813206629357",
+  appId: "1:813206629357:web:cd37a4720c113ebfce55e4"
+};
+const COLLECTION = "diego_kot";
+
+const KOT = ["Normal","Weich","Durchfall","Hart","Mit Schleim","Mit Blut","Kein Kot"];
+const FEEL = [["Gut","g","😊"],["Okay","m","😐"],["Schlapp","m","😴"],["Schlecht","b","😟"]];
+const MEDS = ["Morgens","Mittags","Abends","Bei Bedarf"];
+
+const $ = id => document.getElementById(id);
+let selKot = null, selFeel = null, selMeds = new Set();
+let entries = [];
+let db = null;
+const online = firebaseConfig.apiKey && firebaseConfig.apiKey !== "HIER_EINFUEGEN";
+
+function chips(el, items, cls, onClick){
+  el.innerHTML = "";
+  items.forEach(it=>{
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip " + (cls ? cls(it) : "");
+    b.textContent = Array.isArray(it) ? it[2]+" "+it[0] : it;
+    b.onclick = () => onClick(it, b);
+    el.appendChild(b);
+  });
+}
+function setNow(){
+  const n = new Date(), p = x => String(x).padStart(2,"0");
+  $("d").value = `${n.getFullYear()}-${p(n.getMonth()+1)}-${p(n.getDate())}`;
+  $("t").value = `${p(n.getHours())}:${p(n.getMinutes())}`;
+}
+function single(container, getSel, setSel){
+  return (it,b)=>{
+    const val = Array.isArray(it) ? it[0] : it;
+    setSel(getSel()===val ? null : val);
+    [...container.children].forEach(c=>c.classList.remove("on"));
+    if(getSel()) b.classList.add("on");
+  };
+}
+chips($("kot"), KOT, null, single($("kot"), ()=>selKot, v=>selKot=v));
+chips($("feel"), FEEL, f=>f[1], single($("feel"), ()=>selFeel, v=>selFeel=v));
+chips($("meds"), MEDS, null, (it,b)=>{
+  selMeds.has(it) ? selMeds.delete(it) : selMeds.add(it);
+  b.classList.toggle("on");
+});
+setNow();
+
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function render(){
+  const list = $("list");
+  if(!entries.length){ list.innerHTML = '<div class="empty">Noch keine Einträge</div>'; return; }
+  entries.sort((a,b)=> (b.ts||0)-(a.ts||0));
+  list.innerHTML = entries.map(e=>{
+    const dt = new Date(e.ts);
+    const when = dt.toLocaleDateString("de-DE",{weekday:"short",day:"2-digit",month:"2-digit"}) + ", " +
+                 dt.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}) + " Uhr";
+    const f = FEEL.find(x=>x[0]===e.feel);
+    const tags = [];
+    if(e.kot) tags.push(`<span class="tag">💩 ${esc(e.kot)}</span>`);
+    if(f) tags.push(`<span class="tag">${f[2]} ${esc(f[0])}</span>`);
+    (e.meds||[]).forEach(m=>tags.push(`<span class="tag med">💊 ${esc(m)}</span>`));
+    if(e.medtext) tags.push(`<span class="tag med">💊 ${esc(e.medtext)}</span>`);
+    return `<div class="entry"><div class="top"><span class="when">${when}</span>
+      <button class="del" data-id="${esc(e.id)}" aria-label="Löschen">×</button></div>
+      <div class="tags">${tags.join("")}</div>
+      ${e.note?`<div class="note">${esc(e.note)}</div>`:""}</div>`;
+  }).join("");
+  list.querySelectorAll(".del").forEach(b=>b.onclick=()=>remove(b.dataset.id));
+}
+
+/* ===== Speicher: Firestore (synchronisiert) oder lokal als Fallback ===== */
+const LS = "diego_kot_local";
+function loadLocal(){ try{ entries = JSON.parse(localStorage.getItem(LS)||"[]"); }catch(e){ entries=[]; } render(); }
+function saveLocal(){ try{ localStorage.setItem(LS, JSON.stringify(entries)); }catch(e){} }
+
+if(online){
+  firebase.initializeApp(firebaseConfig);
+  db = firebase.firestore();
+  db.collection(COLLECTION).orderBy("ts","desc").onSnapshot(
+    snap => { entries = snap.docs.map(d=>({id:d.id,...d.data()})); render();
+              $("sync").textContent = "· synchronisiert"; },
+    err  => { $("status").textContent = "Sync-Fehler: " + err.message; loadLocal(); }
+  );
+}else{
+  $("status").textContent = "Firebase-Konfiguration fehlt – Einträge werden nur auf diesem Gerät gespeichert.";
+  loadLocal();
+}
+
+$("save").onclick = async ()=>{
+  const ts = new Date(`${$("d").value}T${$("t").value||"00:00"}`).getTime();
+  if(!ts || (!selKot && !selFeel && !selMeds.size && !$("medtext").value.trim() && !$("note").value.trim())){
+    $("status").textContent = "Bitte mindestens eine Angabe machen."; return;
+  }
+  const e = { ts, kot:selKot||"", feel:selFeel||"", meds:[...selMeds],
+              medtext:$("medtext").value.trim(), note:$("note").value.trim() };
+  try{
+    if(db) await db.collection(COLLECTION).add(e);
+    else { e.id = String(Date.now()); entries.push(e); saveLocal(); render(); }
+    $("status").textContent = "Gespeichert ✓";
+  }catch(err){ $("status").textContent = "Fehler: " + err.message; return; }
+  selKot = selFeel = null; selMeds.clear();
+  document.querySelectorAll(".chip.on").forEach(c=>c.classList.remove("on"));
+  $("medtext").value = ""; $("note").value = ""; setNow();
+};
+async function remove(id){
+  if(!confirm("Eintrag löschen?")) return;
+  if(db) await db.collection(COLLECTION).doc(id).delete();
+  else { entries = entries.filter(e=>e.id!==id); saveLocal(); render(); }
+}
+</script>
+</body>
+</html>
