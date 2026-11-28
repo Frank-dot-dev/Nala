@@ -14,14 +14,15 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:max(16px,env(safe-area-inset-top)) 16px 60px}
 .wrap{max-width:560px;margin:0 auto}
-h1{font-size:26px;margin:8px 0 4px}
+h1{font-size:26px;margin:8px 0 4px;display:flex;align-items:center;gap:12px}
+.logo{width:48px;height:48px;border-radius:12px;display:block}
 .sub{color:var(--mute);font-size:14px;margin-bottom:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
 label{display:block;font-size:13px;font-weight:600;color:var(--mute);margin:14px 0 6px}
 label:first-child{margin-top:0}
-input,textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+input,textarea{width:100%;min-width:0;max-width:100%;-webkit-appearance:none;appearance:none;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
 textarea{min-height:64px;resize:vertical}
-.row{display:flex;gap:8px}.row>*{flex:1}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:8px 12px;font:inherit;font-size:14px;cursor:pointer}
 .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
@@ -43,7 +44,7 @@ button.save{width:100%;margin-top:18px;background:var(--acc);color:#fff;border:0
 </head>
 <body>
 <div class="wrap">
-  <h1>🐾 Diego</h1>
+  <h1><img class="logo" src="icon-diego.png" alt="" width="48" height="48"> Diego</h1>
   <div class="sub">Kot, Befinden &amp; Medikamente <span id="sync"></span></div>
 
   <div class="card">
@@ -95,7 +96,7 @@ const $ = id => document.getElementById(id);
 let selKot = null, selFeel = null, selMeds = new Set();
 let entries = [];
 let db = null;
-const online = firebaseConfig.apiKey && firebaseConfig.apiKey !== "HIER_EINFUEGEN";
+const online = typeof firebase !== 'undefined' && firebaseConfig.apiKey && firebaseConfig.apiKey !== "HIER_EINFUEGEN";
 
 function chips(el, items, cls, onClick){
   el.innerHTML = "";
@@ -157,15 +158,16 @@ function loadLocal(){ try{ entries = JSON.parse(localStorage.getItem(LS)||"[]");
 function saveLocal(){ try{ localStorage.setItem(LS, JSON.stringify(entries)); }catch(e){} }
 
 if(online){
-  firebase.initializeApp(firebaseConfig);
-  db = firebase.firestore();
+  try{ firebase.initializeApp(firebaseConfig); db = firebase.firestore(); }catch(e){ db = null; }
+}
+if(db){
   db.collection(COLLECTION).orderBy("ts","desc").onSnapshot(
     snap => { entries = snap.docs.map(d=>({id:d.id,...d.data()})); render();
               $("sync").textContent = "· synchronisiert"; },
     err  => { $("status").textContent = "Sync-Fehler: " + err.message; loadLocal(); }
   );
 }else{
-  $("status").textContent = "Firebase-Konfiguration fehlt – Einträge werden nur auf diesem Gerät gespeichert.";
+  $("status").textContent = "Keine Verbindung zu Firebase – Einträge werden nur auf diesem Gerät gespeichert.";
   loadLocal();
 }
 
