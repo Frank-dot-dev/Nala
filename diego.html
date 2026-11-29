@@ -18,6 +18,8 @@ h1{font-size:26px;margin:8px 0 4px;display:flex;align-items:center;gap:12px}
 .logo{width:48px;height:48px;border-radius:12px;display:block}
 .sub{color:var(--mute);font-size:14px;margin-bottom:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
+.card.editing{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.banner{display:none;background:var(--acc);color:#fff;border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600;margin-bottom:14px}
 label{display:block;font-size:13px;font-weight:600;color:var(--mute);margin:14px 0 6px}
 label:first-child{margin-top:0}
 input,textarea{width:100%;min-width:0;max-width:100%;-webkit-appearance:none;appearance:none;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
@@ -28,16 +30,21 @@ textarea{min-height:64px;resize:vertical}
 .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .chip.g.on{background:var(--ok);border-color:var(--ok)}.chip.m.on{background:var(--mid);border-color:var(--mid)}.chip.b.on{background:var(--bad);border-color:var(--bad)}
 button.save{width:100%;margin-top:18px;background:var(--acc);color:#fff;border:0;border-radius:12px;padding:14px;font:inherit;font-weight:700;font-size:16px}
+button.cancel{display:none;width:100%;margin-top:8px;background:none;color:var(--mute);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit;font-size:15px}
 .entry{border-top:1px solid var(--line);padding:12px 0}
 .entry:first-child{border-top:0}
-.top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.entry.editing{background:rgba(196,113,59,.12);border-radius:10px;padding-left:8px;padding-right:8px}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:center}
 .when{font-weight:700}
+.actions{display:flex;gap:4px}
+.act{background:none;border:0;color:var(--mute);font-size:20px;line-height:1;padding:6px 8px;border-radius:8px;cursor:pointer}
+.act:active{background:var(--bg)}
+.act.confirm{background:var(--bad);color:#fff;font-size:14px;font-weight:700;padding:8px 12px}
 .tags{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .tag{font-size:12px;border-radius:999px;padding:3px 9px;background:var(--bg);border:1px solid var(--line)}
 .tag.med{background:#e9eefb;border-color:#c9d4f2;color:#2f4a96}
 @media (prefers-color-scheme:dark){.tag.med{background:#26304d;border-color:#3b4a78;color:#b9c8f5}}
 .note{font-size:14px;color:var(--mute);white-space:pre-wrap}
-.del{background:none;border:0;color:var(--mute);font-size:18px;padding:0 4px}
 .status{font-size:12px;color:var(--mute);text-align:center;margin-top:8px}
 .empty{color:var(--mute);text-align:center;padding:16px 0}
 </style>
@@ -47,7 +54,8 @@ button.save{width:100%;margin-top:18px;background:var(--acc);color:#fff;border:0
   <h1><img class="logo" src="icon-diego.png" alt="" width="48" height="48"> Diego</h1>
   <div class="sub">Kot, Befinden &amp; Medikamente <span id="sync"></span></div>
 
-  <div class="card">
+  <div class="card" id="form">
+    <div class="banner" id="banner">✎ Eintrag wird bearbeitet</div>
     <div class="row">
       <div><label>Datum</label><input type="date" id="d"></div>
       <div><label>Uhrzeit</label><input type="time" id="t"></div>
@@ -67,6 +75,7 @@ button.save{width:100%;margin-top:18px;background:var(--acc);color:#fff;border:0
     <textarea id="note" placeholder="Appetit, Trinken, Erbrechen, Verhalten …"></textarea>
 
     <button class="save" id="save">Eintrag speichern</button>
+    <button class="cancel" id="cancel" type="button">Abbrechen</button>
   </div>
 
   <div class="card" id="list"></div>
@@ -94,6 +103,7 @@ const MEDS = ["Morgens","Mittags","Abends","Bei Bedarf"];
 
 const $ = id => document.getElementById(id);
 let selKot = null, selFeel = null, selMeds = new Set();
+let editId = null;
 let entries = [];
 let db = null;
 const online = typeof firebase !== 'undefined' && firebaseConfig.apiKey && firebaseConfig.apiKey !== "HIER_EINFUEGEN";
@@ -108,11 +118,13 @@ function chips(el, items, cls, onClick){
     el.appendChild(b);
   });
 }
-function setNow(){
-  const n = new Date(), p = x => String(x).padStart(2,"0");
-  $("d").value = `${n.getFullYear()}-${p(n.getMonth()+1)}-${p(n.getDate())}`;
-  $("t").value = `${p(n.getHours())}:${p(n.getMinutes())}`;
+const pad = x => String(x).padStart(2,"0");
+function setDT(ts){
+  const n = new Date(ts);
+  $("d").value = `${n.getFullYear()}-${pad(n.getMonth()+1)}-${pad(n.getDate())}`;
+  $("t").value = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
 }
+function setNow(){ setDT(Date.now()); }
 function single(container, getSel, setSel){
   return (it,b)=>{
     const val = Array.isArray(it) ? it[0] : it;
@@ -129,6 +141,13 @@ chips($("meds"), MEDS, null, (it,b)=>{
 });
 setNow();
 
+/* Chips passend zur aktuellen Auswahl markieren */
+function syncChips(){
+  [...$("kot").children].forEach((c,i)=>c.classList.toggle("on", KOT[i]===selKot));
+  [...$("feel").children].forEach((c,i)=>c.classList.toggle("on", FEEL[i][0]===selFeel));
+  [...$("meds").children].forEach((c,i)=>c.classList.toggle("on", selMeds.has(MEDS[i])));
+}
+
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 function render(){
   const list = $("list");
@@ -144,12 +163,16 @@ function render(){
     if(f) tags.push(`<span class="tag">${f[2]} ${esc(f[0])}</span>`);
     (e.meds||[]).forEach(m=>tags.push(`<span class="tag med">💊 ${esc(m)}</span>`));
     if(e.medtext) tags.push(`<span class="tag med">💊 ${esc(e.medtext)}</span>`);
-    return `<div class="entry"><div class="top"><span class="when">${when}</span>
-      <button class="del" data-id="${esc(e.id)}" aria-label="Löschen">×</button></div>
+    return `<div class="entry${e.id===editId?" editing":""}"><div class="top"><span class="when">${when}</span>
+      <span class="actions">
+        <button class="act edit" data-id="${esc(e.id)}" aria-label="Bearbeiten">✎</button>
+        <button class="act del" data-id="${esc(e.id)}" aria-label="Löschen">🗑</button>
+      </span></div>
       <div class="tags">${tags.join("")}</div>
       ${e.note?`<div class="note">${esc(e.note)}</div>`:""}</div>`;
   }).join("");
-  list.querySelectorAll(".del").forEach(b=>b.onclick=()=>remove(b.dataset.id));
+  list.querySelectorAll(".edit").forEach(b=>b.onclick=()=>startEdit(b.dataset.id));
+  list.querySelectorAll(".del").forEach(b=>b.onclick=()=>askDelete(b));
 }
 
 /* ===== Speicher: Firestore (synchronisiert) oder lokal als Fallback ===== */
@@ -162,14 +185,47 @@ if(online){
 }
 if(db){
   db.collection(COLLECTION).orderBy("ts","desc").onSnapshot(
-    snap => { entries = snap.docs.map(d=>({id:d.id,...d.data()})); render();
-              $("sync").textContent = "· synchronisiert"; },
+    snap => { entries = snap.docs.map(d=>({id:d.id,...d.data()}));
+              if(editId && !entries.some(e=>e.id===editId)) resetForm();
+              render(); $("sync").textContent = "· synchronisiert"; },
     err  => { $("status").textContent = "Sync-Fehler: " + err.message; loadLocal(); }
   );
 }else{
   $("status").textContent = "Keine Verbindung zu Firebase – Einträge werden nur auf diesem Gerät gespeichert.";
   loadLocal();
 }
+
+/* ===== Formular zurücksetzen / Bearbeiten ===== */
+function resetForm(){
+  editId = null;
+  selKot = selFeel = null; selMeds.clear();
+  syncChips();
+  $("medtext").value = ""; $("note").value = ""; setNow();
+  $("save").textContent = "Eintrag speichern";
+  $("cancel").style.display = "none";
+  $("banner").style.display = "none";
+  $("form").classList.remove("editing");
+}
+function startEdit(id){
+  const e = entries.find(x=>x.id===id);
+  if(!e) return;
+  editId = id;
+  setDT(e.ts);
+  selKot = e.kot || null;
+  selFeel = e.feel || null;
+  selMeds = new Set(e.meds || []);
+  syncChips();
+  $("medtext").value = e.medtext || "";
+  $("note").value = e.note || "";
+  $("save").textContent = "Änderung speichern";
+  $("cancel").style.display = "block";
+  $("banner").style.display = "block";
+  $("form").classList.add("editing");
+  $("status").textContent = "";
+  render();
+  window.scrollTo({top:0, behavior:"smooth"});
+}
+$("cancel").onclick = ()=>{ resetForm(); render(); };
 
 $("save").onclick = async ()=>{
   const ts = new Date(`${$("d").value}T${$("t").value||"00:00"}`).getTime();
@@ -178,19 +234,43 @@ $("save").onclick = async ()=>{
   }
   const e = { ts, kot:selKot||"", feel:selFeel||"", meds:[...selMeds],
               medtext:$("medtext").value.trim(), note:$("note").value.trim() };
+  const editing = !!editId;
   try{
-    if(db) await db.collection(COLLECTION).add(e);
-    else { e.id = String(Date.now()); entries.push(e); saveLocal(); render(); }
-    $("status").textContent = "Gespeichert ✓";
+    if(editing){
+      if(db) await db.collection(COLLECTION).doc(editId).update(e);
+      else { entries = entries.map(x=>x.id===editId ? {...x,...e} : x); saveLocal(); }
+    }else{
+      if(db) await db.collection(COLLECTION).add(e);
+      else { e.id = String(Date.now()); entries.push(e); saveLocal(); }
+    }
   }catch(err){ $("status").textContent = "Fehler: " + err.message; return; }
-  selKot = selFeel = null; selMeds.clear();
-  document.querySelectorAll(".chip.on").forEach(c=>c.classList.remove("on"));
-  $("medtext").value = ""; $("note").value = ""; setNow();
+  resetForm();
+  render();
+  $("status").textContent = editing ? "Änderung gespeichert ✓" : "Gespeichert ✓";
 };
+/* Löschen mit Zwei-Schritt-Bestätigung (ohne confirm(), das auf dem Home-Bildschirm blockiert sein kann) */
+function askDelete(btn){
+  if(btn.dataset.armed){ remove(btn.dataset.id); return; }
+  btn.dataset.armed = "1";
+  btn.textContent = "Wirklich löschen?";
+  btn.classList.add("confirm");
+  setTimeout(()=>{
+    if(!btn.isConnected) return;
+    delete btn.dataset.armed; btn.textContent = "🗑"; btn.classList.remove("confirm");
+  }, 4000);
+}
 async function remove(id){
-  if(!confirm("Eintrag löschen?")) return;
-  if(db) await db.collection(COLLECTION).doc(id).delete();
-  else { entries = entries.filter(e=>e.id!==id); saveLocal(); render(); }
+  try{
+    if(db) await db.collection(COLLECTION).doc(id).delete();
+    else { entries = entries.filter(e=>e.id!==id); saveLocal(); }
+  }catch(err){
+    alert("Löschen fehlgeschlagen: " + err.message);
+    $("status").textContent = "Fehler: " + err.message;
+    return;
+  }
+  if(editId===id) resetForm();
+  render();
+  $("status").textContent = "Gelöscht ✓";
 }
 </script>
 </body>
